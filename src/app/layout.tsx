@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/next";
 import type { Metadata, Viewport } from "next";
 import { Rubik } from "next/font/google";
 import { Suspense } from "react";
@@ -114,6 +115,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <GoatBackdrop />
           </Suspense>
         </MotionProvider>
+        <Analytics />
       </body>
     </html>
   );
