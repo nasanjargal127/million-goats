@@ -7,7 +7,7 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: "*",
       allow: "/",
       // Private or per-user pages; they also send noindex.
-      disallow: ["/api/", "/admin", "/account", "/orders/"],
+      disallow: ["/api/", "/admin", "/account", "/orders/", "/unsubscribe"],
     },
     sitemap: `${site.url}/sitemap.xml`,
     host: site.url,

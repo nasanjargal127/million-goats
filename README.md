@@ -67,6 +67,20 @@ console.
 - `pnpm db:seed` adds the Trading Lab (83 seats: Tokyo 27, London 28, New York 18, Sydney 10) and the merch T-shirt with sizes S–XXL (run it by hand).
 - `pnpm db:studio` opens a table editor.
 
+## Admin emails (/admin/email)
+
+Admins write an email (subject, heading, text, optional button), preview it,
+send a test to themselves, then send it to an audience: everyone, verified
+emails, buyers, Premium balances due, or non-buyers. It goes out through WeSend
+(10₮ per email), one email per person, greeted by name.
+
+- People who clicked **Мэдээлэл авахаа болих** (`/unsubscribe`, a signed link at
+  the bottom of every admin email) get no admin emails. Account emails (payments,
+  password reset) still reach them.
+- Each recipient is a row in `email_delivery`, claimed before its email is sent:
+  a double click, an overlapping run or **дахин илгээх** never emails anyone twice.
+- Without `WESEND_API_KEY` (local, preview) the page only previews.
+
 ## Telegram signal bot
 
 Admins write a signal to the bot in a private chat (text, or a photo with a
