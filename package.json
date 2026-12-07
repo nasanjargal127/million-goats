@@ -11,8 +11,10 @@
     "telegram:setup": "node scripts/telegram-setup.mjs",
     "format": "biome check --write .",
     "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "knip": "knip",
-    "check": "biome check . && pnpm typecheck && knip",
+    "check": "biome check . && pnpm typecheck && pnpm test && knip",
     "prepare": "husky",
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -39,6 +41,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
+    "@electric-sql/pglite": "0.6.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/qrcode": "^1.5.6",
@@ -48,11 +51,13 @@
     "dotenv": "^18.0.10",
     "husky": "9.1.7",
     "knip": "6.45.1",
+    "pglite-prisma-adapter": "0.7.2",
     "prisma": "7.10.1",
     "sharp": "^0.35.5",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "5.1.2"
   },
   "packageManager": "pnpm@11.7.0"
 }

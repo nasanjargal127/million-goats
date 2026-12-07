@@ -18,7 +18,7 @@ const errorMessages: Record<string, string> = {
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "Энэ имэйлээр бүртгэл аль хэдийн үүссэн байна.",
 };
 
-const inputClass =
+export const inputClass =
   "min-h-12 w-full rounded-lg border border-mg-line bg-white px-4 text-base text-mg-navy placeholder:text-[#7D89A3] focus:border-mg-blue";
 
 export function AuthForm({
@@ -29,7 +29,9 @@ export function AuthForm({
   googleEnabled: boolean;
 }) {
   const router = useRouter();
-  const next = safeNext(useSearchParams().get("next"));
+  const params = useSearchParams();
+  const next = safeNext(params.get("next"));
+  const justReset = mode === "sign-in" && params.get("reset") === "1";
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const signUp = mode === "sign-up";
@@ -43,7 +45,13 @@ export function AuthForm({
     setError(null);
 
     const { error } = signUp
-      ? await authClient.signUp.email({ name: String(form.get("name")), email, password })
+      ? await authClient.signUp.email({
+          name: String(form.get("name")),
+          email,
+          password,
+          // The verification link sent on sign-up returns to /account.
+          callbackURL: "/account",
+        })
       : await authClient.signIn.email({ email, password });
 
     if (error) {
@@ -64,6 +72,14 @@ export function AuthForm({
 
   return (
     <div className="flex flex-col gap-6">
+      {justReset && (
+        <p
+          role="status"
+          className="m-0 rounded-lg border border-mg-line bg-mg-surface p-4 text-mg-body"
+        >
+          Нууц үг шинэчлэгдлээ. Шинэ нууц үгээрээ нэвтэрнэ үү.
+        </p>
+      )}
       {googleEnabled && (
         <>
           <button
@@ -124,9 +140,19 @@ export function AuthForm({
           />
         </div>
         <div className="flex flex-col gap-2">
-          <label htmlFor="auth-password" className="font-medium text-sm">
-            Нууц үг
-          </label>
+          <div className="flex items-baseline justify-between gap-3">
+            <label htmlFor="auth-password" className="font-medium text-sm">
+              Нууц үг
+            </label>
+            {!signUp && (
+              <Link
+                href="/forgot-password"
+                className="font-semibold text-mg-link text-sm hover:text-mg-navy"
+              >
+                Нууц үгээ мартсан уу?
+              </Link>
+            )}
+          </div>
           <input
             id="auth-password"
             name="password"

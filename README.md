@@ -16,6 +16,7 @@ pnpm dev
 | `pnpm lint`      | Biome lint + format check                                   |
 | `pnpm format`    | Biome: apply formatting, import sorting and safe lint fixes |
 | `pnpm typecheck` | Generate Next.js route types, then `tsc --noEmit`           |
+| `pnpm test`      | Vitest: payment and pricing logic (in-memory Postgres)      |
 | `pnpm knip`      | Find unused files, exports and dependencies                 |
 | `pnpm check`     | All of the above (no writes)                                |
 
@@ -43,18 +44,28 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 Copy `.env.example` to `.env` and fill it in. The app connects through the pooled
 `DATABASE_URL`; the Prisma CLI uses the direct `DIRECT_URL`.
 
+Each environment has its own Neon branch (project `million-goats`):
+
+| Environment | Neon branch | Where the URLs live          |
+| ----------- | ----------- | ---------------------------- |
+| Production  | `main`      | Vercel → Production env vars |
+| Preview     | `preview`   | Vercel → Preview env vars    |
+| Local       | `dev`       | `.env.local`                 |
+
+`preview` and `dev` started as copies of production. To start one over with
+today's production data, use **Reset from parent** on that branch in the Neon
+console.
+
 - Change the schema in `prisma/schema.prisma`, then create a migration with
-  `pnpm db:migrate --name <change>` (applies it to the database in `.env`).
-- **Production migrations run automatically**: Vercel production builds run
-  `prisma migrate deploy` (`scripts/migrate-on-deploy.mjs`) before `next build`.
-  A failed migration fails the build and the previous deployment stays live.
-  Preview and local builds skip this step.
+  `pnpm db:migrate --name <change>` (applies it to the `dev` branch).
+- **Migrations run automatically on Vercel**: production and preview builds run
+  `prisma migrate deploy` (`scripts/migrate-on-deploy.mjs`) before `next build`,
+  each against its own branch. A failed migration fails the build and the
+  previous deployment stays live. Local builds skip this step.
 - Migrations run while the old deployment still serves traffic, so keep them
   backward-compatible: add columns/tables first, remove old ones in a later release.
 - `pnpm db:seed` adds the Trading Lab (83 seats: Tokyo 27, London 28, New York 18, Sydney 10) and the merch T-shirt with sizes S–XXL (run it by hand).
 - `pnpm db:studio` opens a table editor.
-
-Note: local, preview and production currently share one Neon database.
 
 ## Telegram signal bot
 

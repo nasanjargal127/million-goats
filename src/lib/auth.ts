@@ -3,6 +3,7 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { headers } from "next/headers";
+import { sendResetPasswordEmail, sendVerificationEmail } from "./auth-emails";
 import { prisma } from "./db";
 
 const googleClientId = process.env.GOOGLE_CLIENT_ID;
@@ -33,6 +34,20 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
+      // The link lands on /reset-password?token=…, where the new password is set.
+      sendResetPassword: ({ user, url, token }) => sendResetPasswordEmail({ to: user, url, token }),
+      resetPasswordTokenExpiresIn: 60 * 60,
+      // A reset signs out every device, in case the old password leaked.
+      revokeSessionsOnPasswordReset: true,
+    },
+    // Sign-in does not wait for verification (existing customers keep their
+    // access); /account asks unverified users to confirm and can resend.
+    emailVerification: {
+      sendVerificationEmail: ({ user, url, token }) =>
+        sendVerificationEmail({ to: user, url, token }),
+      sendOnSignUp: true,
+      autoSignInAfterVerification: true,
+      expiresIn: 24 * 60 * 60,
     },
     socialProviders:
       googleClientId && googleClientSecret
