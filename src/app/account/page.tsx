@@ -6,6 +6,7 @@ import { BrandDot } from "@/components/brand";
 import { SignOutButton } from "@/components/sign-out-button";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
+import { VerifyEmailNotice } from "@/components/verify-email-notice";
 import { isAdmin } from "@/lib/admin";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -17,7 +18,11 @@ export const metadata: Metadata = {
   robots: { index: false },
 };
 
-async function AccountView() {
+async function AccountView({
+  searchParams,
+}: {
+  searchParams: PageProps<"/account">["searchParams"];
+}) {
   const session = await getSession();
   if (!session) redirect("/sign-in?next=/account");
 
@@ -29,6 +34,8 @@ async function AccountView() {
     }),
     isAdmin(session.user.id),
   ]);
+  // The emailed verification link comes back here, with ?error= if it failed.
+  const linkFailed = Boolean((await searchParams).error);
 
   return (
     <div className="flex flex-col gap-8">
@@ -51,6 +58,10 @@ async function AccountView() {
           <SignOutButton />
         </div>
       </div>
+
+      {!session.user.emailVerified && (
+        <VerifyEmailNotice email={session.user.email} linkFailed={linkFailed} />
+      )}
 
       <section className="flex flex-col gap-4">
         <h2 className="m-0 font-bold text-[26px] uppercase tracking-[-0.01em]">
@@ -108,14 +119,14 @@ async function AccountView() {
   );
 }
 
-export default function AccountPage() {
+export default function AccountPage({ searchParams }: PageProps<"/account">) {
   return (
     <>
       <SiteHeader />
       <main className="flex-1 bg-mg-surface px-4 py-12 sm:px-[clamp(16px,4vw,64px)]">
         <div className="mx-auto max-w-5xl">
           <Suspense fallback={<div className="h-96 animate-pulse rounded-xl bg-white" />}>
-            <AccountView />
+            <AccountView searchParams={searchParams} />
           </Suspense>
         </div>
       </main>
