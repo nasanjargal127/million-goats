@@ -10,18 +10,23 @@ datasource db {
 // ─── Better Auth (generated with @better-auth/cli, keep in sync) ───────────
 
 model User {
-  id            String    @id
-  name          String
-  email         String
-  emailVerified Boolean   @default(false)
-  image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id              String          @id
+  name            String
+  email           String
+  emailVerified   Boolean         @default(false)
+  image           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
   /// Set from /admin/users. ADMIN_USER_IDS are admins whatever this says.
-  role          UserRole  @default(USER)
-  sessions      Session[]
-  accounts      Account[]
-  orders        Order[]
+  role            UserRole        @default(USER)
+  /// False once they unsubscribe from admin emails (/unsubscribe). Account
+  /// emails (payments, password reset) are sent either way.
+  marketingEmails Boolean         @default(true)
+  sessions        Session[]
+  accounts        Account[]
+  orders          Order[]
+  campaignsSent   EmailCampaign[]
+  emailDeliveries EmailDelivery[]
 
   @@unique([email])
   @@map("user")
@@ -342,4 +347,73 @@ model FocusCard {
 
   @@index([chatId, active])
   @@map("focus_card")
+}
+
+// ─── Admin emails (/admin/email) ────────────────────────────────────────────
+
+/**
+ * Who an admin email goes to; see AUDIENCES in src/lib/campaigns.ts.
+ */
+enum CampaignAudience {
+  ALL
+  VERIFIED
+  BUYERS
+  BALANCE_DUE
+  NON_BUYERS
+}
+
+/**
+ * An email an admin wrote and sent to an audience.
+ */
+model EmailCampaign {
+  id         String           @id @default(cuid())
+  audience   CampaignAudience
+  subject    String
+  /// Small label above the heading, e.g. "Trading Lab".
+  eyebrow    String?
+  heading    String
+  /// Plain text: a blank line starts a new paragraph.
+  body       String
+  buttonText String?
+  buttonUrl  String?
+  sentById   String?
+  sentBy     User?            @relation(fields: [sentById], references: [id], onDelete: SetNull)
+  createdAt  DateTime         @default(now())
+  deliveries EmailDelivery[]
+
+  @@index([createdAt])
+  @@map("email_campaign")
+}
+
+enum DeliveryStatus {
+  PENDING
+  /// Claimed by a send run; one stuck here for long was cut off and is retried.
+  SENDING
+  SENT
+  FAILED
+  /// Not sent: the user unsubscribed after the campaign was created.
+  SKIPPED
+}
+
+/**
+ * One recipient of a campaign, fixed when it is sent. A row is claimed before
+ * its email goes out, so a retry or a double click never emails anyone twice.
+ */
+model EmailDelivery {
+  id         String         @id @default(cuid())
+  campaignId String
+  campaign   EmailCampaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The address it was sent to, kept if the user later changes theirs.
+  email      String
+  status     DeliveryStatus @default(PENDING)
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([campaignId, userId])
+  @@index([campaignId, status])
+  @@map("email_delivery")
 }

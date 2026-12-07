@@ -28,6 +28,7 @@ const SECTIONS = [
   { href: "/admin", key: "sales", label: "Борлуулалт" },
   { href: "/admin/seats", key: "seats", label: "Суудал" },
   { href: "/admin/users", key: "users", label: "Хэрэглэгчид" },
+  { href: "/admin/email", key: "email", label: "Имэйл" },
 ] as const;
 
 /** Switches between the admin pages. */
