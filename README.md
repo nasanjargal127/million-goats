@@ -81,6 +81,22 @@ emails, buyers, Premium balances due, or non-buyers. It goes out through WeSend
   a double click, an overlapping run or **дахин илгээх** never emails anyone twice.
 - Without `WESEND_API_KEY` (local, preview) the page only previews.
 
+## Sales notifications
+
+- **Telegram alerts:** the signal bot messages the team when a payment arrives
+  (seats, merch, each installment part), when a late payment needs a refund
+  (🚨 БУЦААЛТ ХЭРЭГТЭЙ) and when a balance goes unpaid. They go to
+  `TELEGRAM_SALES_CHAT_IDS`, or to the `TELEGRAM_ADMIN_IDS` (each must have
+  pressed Start in the bot). Test accounts are marked 🧪 ТЕСТ.
+- **Payment confirmed email:** sent once when an order is PAID (the
+  `payment-confirmed` layout, `src/lib/order-emails.ts`). One that failed is
+  retried by the 10:00 cron for 3 days. Orders booked by hand get none.
+- **Abandoned checkout:** unpaid orders are marked expired an hour after the hold
+  ends and kept a week (purge cron, 03:00). The 10:00 cron sends one reminder
+  per person for orders that expired in the last 2 days, saying whether their
+  seats are still free. Skipped for people who unsubscribed, ordered again, got
+  one this week, or when the Lab is sold out.
+
 ## Telegram signal bot
 
 Admins write a signal to the bot in a private chat (text, or a photo with a

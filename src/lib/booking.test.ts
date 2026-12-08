@@ -11,12 +11,16 @@ const qpay = vi.hoisted(() => ({
   createInvoice: vi.fn(),
 }));
 const emails = vi.hoisted(() => ({ sendDepositEmail: vi.fn(), sendPartEmail: vi.fn() }));
+const orderEmails = vi.hoisted(() => ({ sendPaidEmail: vi.fn() }));
+const alerts = vi.hoisted(() => ({ sendSaleAlert: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: db.prisma }));
 vi.mock("@/lib/qpay", () => ({ ...qpay, qpayConfigured: true }));
 vi.mock("@/lib/installment-emails", () => emails);
+vi.mock("@/lib/order-emails", () => orderEmails);
+vi.mock("@/lib/sales-alerts", () => alerts);
 
-const { syncOrder, verifyOrderSignature } = await import("./booking");
+const { purgeExpiredOrders, syncOrder, verifyOrderSignature } = await import("./booking");
 const { prisma } = db;
 
 const HOUR = 60 * 60_000;
@@ -85,6 +89,22 @@ describe("syncOrder: paid in full", () => {
     expect(order?.status).toBe("PAID");
     expect(order?.qpayPaymentId).toBe("pay-1");
     expect((await seats()).map((s) => s.status)).toEqual(["SOLD", "SOLD"]);
+    expect(orderEmails.sendPaidEmail).toHaveBeenCalledWith("o1");
+    expect(alerts.sendSaleAlert).toHaveBeenCalledWith("o1", { type: "PAID", amountMnt: 200_000 });
+  });
+
+  it("stays PAID when the poller and QPay's callback confirm it together", async () => {
+    await heldOrder();
+    paid(200_000);
+
+    await Promise.all([syncOrder("o1", { force: true }), syncOrder("o1", { force: true })]);
+
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: "o1" } });
+    expect(order.status).toBe("PAID");
+    expect((await seats()).map((s) => s.status)).toEqual(["SOLD", "SOLD"]);
+    // Only the run that recorded the payment tells anyone.
+    expect(orderEmails.sendPaidEmail).toHaveBeenCalledTimes(1);
+    expect(alerts.sendSaleAlert).toHaveBeenCalledTimes(1);
   });
 
   it("does not confirm a payment smaller than the invoice", async () => {
@@ -95,6 +115,7 @@ describe("syncOrder: paid in full", () => {
 
     expect(order?.status).toBe("PENDING");
     expect((await seats()).map((s) => s.status)).toEqual(["HELD", "HELD"]);
+    expect(alerts.sendSaleAlert).not.toHaveBeenCalled();
   });
 
   it("confirms a test account's 100₮ charge (chargedMnt)", async () => {
@@ -130,6 +151,11 @@ describe("syncOrder: paid in full", () => {
     const order = await syncOrder("o1", { force: true });
 
     expect(order?.status).toBe("REFUND_REQUIRED");
+    expect(orderEmails.sendPaidEmail).not.toHaveBeenCalled();
+    expect(alerts.sendSaleAlert).toHaveBeenCalledWith("o1", {
+      type: "REFUND_REQUIRED",
+      amountMnt: 200_000,
+    });
     // Seat A-1 is not taken by the refunded order; A-2 stays with its buyer.
     expect((await seats()).map((s) => [s.status, s.orderId])).toEqual([
       ["AVAILABLE", null],
@@ -200,6 +226,11 @@ describe("syncOrder: Premium in 4 parts", () => {
     expect(seat).toMatchObject({ status: "HELD", orderId: "o1" });
     expect(seat.heldUntil?.getTime()).toBe(due);
     expect(emails.sendDepositEmail).toHaveBeenCalledWith("o1");
+    expect(alerts.sendSaleAlert).toHaveBeenCalledWith("o1", {
+      type: "PART_PAID",
+      part: 1,
+      amountMnt: 250_000,
+    });
   });
 
   it("records a part once when the poller and QPay's callback see it together", async () => {
@@ -211,6 +242,8 @@ describe("syncOrder: Premium in 4 parts", () => {
 
     expect(order.partsPaid).toBe(1);
     expect(order.partPayments).toBeNull();
+    expect(emails.sendDepositEmail).toHaveBeenCalledTimes(1);
+    expect(alerts.sendSaleAlert).toHaveBeenCalledTimes(1);
   });
 
   it("records a middle part in partPayments", async () => {
@@ -253,6 +286,7 @@ describe("syncOrder: Premium in 4 parts", () => {
 
     expect(order?.status).toBe("PAID");
     expect((await seats())[0].status).toBe("SOLD");
+    expect(alerts.sendSaleAlert).toHaveBeenCalledWith("o1", { type: "PAID", amountMnt: 250_002 });
   });
 
   it("releases the seat and keeps the order when a part is overdue", async () => {
@@ -269,6 +303,35 @@ describe("syncOrder: Premium in 4 parts", () => {
 
     expect(order?.status).toBe("BALANCE_UNPAID");
     expect((await seats())[0]).toMatchObject({ status: "AVAILABLE", orderId: null });
+    expect(alerts.sendSaleAlert).toHaveBeenCalledWith("o1", { type: "BALANCE_UNPAID" });
+
+    await syncOrder("o1", { force: true });
+    expect(alerts.sendSaleAlert).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("purgeExpiredOrders", () => {
+  it("expires a forgotten hold but keeps the order for the reminder email", async () => {
+    await heldOrder({ expiresAt: new Date(Date.now() - 2 * HOUR) });
+
+    expect(await purgeExpiredOrders()).toMatchObject({ checked: 1, expired: 1, deleted: 0 });
+    const order = await prisma.order.findUnique({ where: { id: "o1" } });
+    expect(order?.status).toBe("EXPIRED");
+    expect((await seats()).map((s) => s.status)).toEqual(["AVAILABLE", "AVAILABLE"]);
+  });
+
+  it("leaves expired orders from this week alone", async () => {
+    await heldOrder({ status: "EXPIRED", expiresAt: new Date(Date.now() - 6 * DAY) });
+
+    expect(await purgeExpiredOrders()).toMatchObject({ checked: 0 });
+    expect(await prisma.order.count()).toBe(1);
+  });
+
+  it("deletes expired orders after a week, unless QPay says they were paid", async () => {
+    await heldOrder({ status: "EXPIRED", expiresAt: new Date(Date.now() - 8 * DAY) });
+
+    expect(await purgeExpiredOrders()).toMatchObject({ checked: 1, deleted: 1 });
+    expect(await prisma.order.count()).toBe(0);
   });
 });
 

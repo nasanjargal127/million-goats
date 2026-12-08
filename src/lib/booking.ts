@@ -1,6 +1,6 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { Prisma } from "@/generated/prisma/client";
+import { type OrderStatus, Prisma } from "@/generated/prisma/client";
 import { userIdsFromEnv } from "./admin";
 import { prisma } from "./db";
 import { sendDepositEmail, sendPartEmail } from "./installment-emails";
@@ -13,8 +13,10 @@ import {
   labChoiceLabel,
   labChoicePrice,
 } from "./lab/packages";
+import { sendPaidEmail } from "./order-emails";
 import { cancelInvoice, checkInvoicePayment, createInvoice, qpayConfigured } from "./qpay";
 import { installmentCount, invoicePartMnt, partsPaidBeforeLast } from "./sales";
+import { sendSaleAlert } from "./sales-alerts";
 import { site } from "./site";
 
 /** How long selected seats stay reserved (and invoices stay open) while the visitor pays. */
@@ -365,7 +367,7 @@ async function confirmPartPaid(
           ],
         };
   try {
-    await prisma.$transaction(async (tx) => {
+    const recorded = await prisma.$transaction(async (tx) => {
       const held = await tx.seat.updateMany({
         where: {
           eventId,
@@ -382,7 +384,7 @@ async function confirmPartPaid(
       });
       if (held.count !== order.seatLabels.length) throw new Error("SEATS_LOST");
       // Conditional on the part, so a payment seen twice is recorded once.
-      await tx.order.updateMany({
+      const updated = await tx.order.updateMany({
         where: { id: order.id, partsPaid: order.partsPaid, qpayInvoiceId: order.qpayInvoiceId },
         data: {
           status: "DEPOSIT_PAID",
@@ -394,57 +396,74 @@ async function confirmPartPaid(
           ...invoice,
         },
       });
+      return updated.count === 1;
     });
+    return { part, outcome: recorded ? ("PART_PAID" as const) : null };
   } catch (error) {
     if (!(error instanceof Error && error.message === "SEATS_LOST")) throw error;
-    await prisma.order.update({
-      where: { id: order.id },
+    const flagged = await prisma.order.updateMany({
+      where: { id: order.id, partsPaid: order.partsPaid, qpayInvoiceId: order.qpayInvoiceId },
       data: { status: "REFUND_REQUIRED", paidAt: now, qpayPaymentId: paymentId },
     });
+    return { part, outcome: flagged.count === 1 ? ("REFUND_REQUIRED" as const) : null };
   }
-  return part;
 }
 
 /** The balance was not paid in time: release the seats and keep the first part. */
 async function markBalanceUnpaid(orderId: string) {
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     const ended = await tx.order.updateMany({
       where: { id: orderId, status: "DEPOSIT_PAID" },
       data: { status: "BALANCE_UNPAID" },
     });
-    if (ended.count === 0) return;
+    if (ended.count === 0) return false;
     await tx.seat.updateMany({
       where: { orderId, status: "HELD" },
       data: { status: "AVAILABLE", heldUntil: null, orderId: null },
     });
+    return true;
   });
 }
 
 /** Merch has no stock to hold: a confirmed payment simply marks the order paid. */
-async function confirmMerchPaid(order: { id: string }, paymentId: string | null) {
-  await prisma.order.update({
-    where: { id: order.id },
+async function confirmMerchPaid(
+  order: { id: string; status: OrderStatus },
+  paymentId: string | null,
+) {
+  const paid = await prisma.order.updateMany({
+    where: { id: order.id, status: order.status },
     data: { status: "PAID", paidAt: new Date(), qpayPaymentId: paymentId },
   });
+  return paid.count === 1 ? ("PAID" as const) : null;
 }
 
-/** Marks the order paid and its seats sold — or flags it for a refund if the seats are gone. */
+/**
+ * Marks the order paid and its seats sold — or flags it for a refund if the
+ * seats are gone. Returns what this call changed: null when another run (the
+ * status poller and QPay's callback can race) already recorded the payment.
+ */
 async function confirmPaid(
   order: {
     id: string;
     kind: string;
-    status: string;
+    status: OrderStatus;
     eventId: string | null;
     seatLabels: string[];
   },
   paymentId: string | null,
-) {
+): Promise<"PAID" | "REFUND_REQUIRED" | null> {
   if (order.kind === "MERCH") return confirmMerchPaid(order, paymentId);
   const eventId = order.eventId;
   if (!eventId) throw new Error(`Seat order ${order.id} has no event`);
   const now = new Date();
   try {
-    await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
+      // Claim the order first: the run that loses the race changes nothing.
+      const claimed = await tx.order.updateMany({
+        where: { id: order.id, status: order.status },
+        data: { status: "PAID", paidAt: now, qpayPaymentId: paymentId },
+      });
+      if (claimed.count === 0) return null;
       const sold = await tx.seat.updateMany({
         where: {
           eventId,
@@ -460,17 +479,15 @@ async function confirmPaid(
         data: { status: "SOLD", heldUntil: null, orderId: order.id },
       });
       if (sold.count !== order.seatLabels.length) throw new Error("SEATS_LOST");
-      await tx.order.update({
-        where: { id: order.id },
-        data: { status: "PAID", paidAt: now, qpayPaymentId: paymentId },
-      });
+      return "PAID" as const;
     });
   } catch (error) {
     if (!(error instanceof Error && error.message === "SEATS_LOST")) throw error;
-    await prisma.order.update({
-      where: { id: order.id },
+    const flagged = await prisma.order.updateMany({
+      where: { id: order.id, status: order.status },
       data: { status: "REFUND_REQUIRED", paidAt: now, qpayPaymentId: paymentId },
     });
+    return flagged.count === 1 ? "REFUND_REQUIRED" : null;
   }
 }
 
@@ -491,7 +508,8 @@ export async function syncOrder(orderId: string, { force = false } = {}) {
   if (!order.qpayInvoiceId) {
     // First part paid, balance invoice not asked for yet.
     if (!balanceOverdue) return order;
-    await markBalanceUnpaid(order.id);
+    if (await markBalanceUnpaid(order.id))
+      await sendSaleAlert(order.id, { type: "BALANCE_UNPAID" });
     return prisma.order.findUnique({ where: { id: order.id } });
   }
   const open = order.status === "PENDING" || order.status === "DEPOSIT_PAID";
@@ -506,48 +524,73 @@ export async function syncOrder(orderId: string, { force = false } = {}) {
 
   const payment = await checkInvoicePayment(order.qpayInvoiceId);
   if (payment.paid && payment.paidAmount >= (order.chargedMnt ?? order.amountMnt)) {
+    // What this invoice was for, read before the order moves on.
+    const amountMnt = order.chargedMnt ?? invoicePartMnt(order);
     const count = installmentCount(order);
     if (count !== null && partsPaidBeforeLast(order) + 1 < count) {
-      const part = await confirmPartPaid(order, payment.paymentId);
-      if (part === 1) await sendDepositEmail(order.id);
-      else await sendPartEmail(order.id, part);
+      const { part, outcome } = await confirmPartPaid(order, payment.paymentId);
+      if (outcome === "PART_PAID") {
+        if (part === 1) await sendDepositEmail(order.id);
+        else await sendPartEmail(order.id, part);
+        await sendSaleAlert(order.id, { type: "PART_PAID", part, amountMnt });
+      } else if (outcome === "REFUND_REQUIRED") {
+        await sendSaleAlert(order.id, { type: "REFUND_REQUIRED", amountMnt });
+      }
     } else {
-      await confirmPaid(order, payment.paymentId);
+      // Only the run that recorded the payment emails and alerts.
+      const outcome = await confirmPaid(order, payment.paymentId);
+      if (outcome === "PAID") {
+        await sendPaidEmail(order.id);
+        await sendSaleAlert(order.id, { type: "PAID", amountMnt });
+      } else if (outcome === "REFUND_REQUIRED") {
+        await sendSaleAlert(order.id, { type: "REFUND_REQUIRED", amountMnt });
+      }
     }
   } else if (order.status === "PENDING" && order.expiresAt.getTime() < now) {
     await cancelInvoice(order.qpayInvoiceId);
     await releaseOrder(order.id, "EXPIRED");
   } else if (balanceOverdue) {
     await cancelInvoice(order.qpayInvoiceId);
-    await markBalanceUnpaid(order.id);
+    if (await markBalanceUnpaid(order.id))
+      await sendSaleAlert(order.id, { type: "BALANCE_UNPAID" });
   }
   return prisma.order.findUnique({ where: { id: order.id } });
 }
 
 // ─── Cleanup ────────────────────────────────────────────────────────────────
 
+/** A PENDING order is marked EXPIRED this long after its hold ends (if nobody looked at it). */
+const EXPIRE_AFTER_MS = 60 * 60_000;
 /**
- * Unpaid orders are kept this long after their hold ends, then deleted. The
- * purge re-checks QPay first, so this only has to cover a payment in flight.
+ * EXPIRED orders are deleted this long after their hold ended. Kept a week so
+ * the "your seat is still free" reminder (order-emails.ts) can find them.
  */
-const PURGE_AFTER_MS = 60 * 60_000;
+const PURGE_AFTER_MS = 7 * 24 * 60 * 60_000;
 const PURGE_BATCH = 200;
 
 /**
- * Deletes unpaid orders whose hold ended more than PURGE_AFTER_MS ago. Each one
- * is checked with QPay first (which also cancels its invoice and frees its
- * seats), so a late payment turns it PAID or REFUND_REQUIRED and keeps it.
- * Orders QPay cannot be asked about right now are left for the next run.
+ * Expires unpaid orders whose hold ended over an hour ago, and deletes expired
+ * ones older than a week. Each is checked with QPay first (which also cancels
+ * its invoice and frees its seats), so a late payment turns it PAID or
+ * REFUND_REQUIRED and keeps it. Orders QPay cannot be asked about right now are
+ * left for the next run.
  */
-export async function purgeExpiredOrders() {
-  const cutoff = new Date(Date.now() - PURGE_AFTER_MS);
+export async function purgeExpiredOrders(now = new Date()) {
+  const expireBefore = new Date(now.getTime() - EXPIRE_AFTER_MS);
+  const deleteBefore = new Date(now.getTime() - PURGE_AFTER_MS);
   const stale = await prisma.order.findMany({
-    where: { status: { in: ["PENDING", "EXPIRED"] }, expiresAt: { lt: cutoff } },
-    select: { id: true, qpayInvoiceId: true },
+    where: {
+      OR: [
+        { status: "PENDING", expiresAt: { lt: expireBefore } },
+        { status: "EXPIRED", expiresAt: { lt: deleteBefore } },
+      ],
+    },
+    select: { id: true, qpayInvoiceId: true, expiresAt: true },
     orderBy: { expiresAt: "asc" },
     take: PURGE_BATCH,
   });
 
+  let expired = 0;
   let deleted = 0;
   let kept = 0;
   for (const order of stale) {
@@ -557,15 +600,23 @@ export async function purgeExpiredOrders() {
       } else {
         await releaseOrder(order.id, "EXPIRED"); // never got an invoice, so nothing to pay
       }
-      const removed = await prisma.order.deleteMany({ where: { id: order.id, status: "EXPIRED" } });
-      if (removed.count > 0) deleted += 1;
-      else kept += 1;
+      if (order.expiresAt < deleteBefore) {
+        const removed = await prisma.order.deleteMany({
+          where: { id: order.id, status: "EXPIRED" },
+        });
+        if (removed.count > 0) deleted += 1;
+        else kept += 1;
+      } else {
+        const ended = await prisma.order.count({ where: { id: order.id, status: "EXPIRED" } });
+        if (ended > 0) expired += 1;
+        else kept += 1;
+      }
     } catch (error) {
       console.error(`Could not purge order ${order.id}`, error);
       kept += 1;
     }
   }
-  return { checked: stale.length, deleted, kept };
+  return { checked: stale.length, expired, deleted, kept };
 }
 
 /**
