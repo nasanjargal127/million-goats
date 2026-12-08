@@ -211,6 +211,10 @@ model Order {
   depositPaidAt        DateTime?
   /// When the "first part received" email went out (see installment-emails.ts).
   depositEmailSentAt   DateTime?
+  /// When the "payment confirmed" email went out (claimed before sending, so once).
+  paidEmailSentAt      DateTime?
+  /// When the "finish your booking" reminder went out for this unpaid order.
+  abandonedEmailSentAt DateTime?
   /// Balance reminder emails sent so far: 1 = a week before, 2 = the last day.
   balanceRemindersSent Int             @default(0)
   expiresAt            DateTime

@@ -3,8 +3,9 @@ import { expireOverdueBalances, purgeExpiredOrders } from "@/lib/booking";
 import { cronAuthorized } from "@/lib/cron";
 
 /**
- * Daily (see vercel.json): deletes unpaid orders that expired over an hour ago,
- * and releases the seats of installment orders whose balance is overdue.
+ * Daily (see vercel.json): expires unpaid orders an hour past their hold, deletes
+ * expired ones after a week, and releases the seats of installment orders whose
+ * balance is overdue.
  */
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) {
