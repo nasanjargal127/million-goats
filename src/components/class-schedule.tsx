@@ -30,7 +30,7 @@ function PinIcon() {
 }
 
 /**
- * The weekly class timetable (Mon–Fri): one row per day, divided by thin rules,
+ * The weekly class timetable (Tue–Fri): one row per day, divided by thin rules,
  * with the community meeting lit in orange. `bare` drops the navy card for
  * pages whose section is already navy.
  */
@@ -53,7 +53,7 @@ export function ClassSchedule({
           const teacher = team.find((t) => t.id === c.teacher);
           return (
             <li
-              key={c.day}
+              key={`${c.day}-${c.title}`}
               className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3 py-5 md:grid-cols-[8rem_10rem_2.75rem_minmax(0,1fr)] md:py-6 ${
                 c.highlight
                   ? "my-2 rounded-3xl border border-mg-orange/70 bg-linear-to-b from-[#3a0c08] to-mg-navy px-5 shadow-[0_0_32px_rgba(255,54,0,0.25)] sm:-mx-6 sm:px-6 md:rounded-full md:px-6"

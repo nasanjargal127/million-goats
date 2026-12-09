@@ -95,15 +95,6 @@ export const CLASS_SCHEDULE: {
   highlight?: boolean;
 }[] = [
   {
-    day: "Даваа",
-    ordinal: "1 дэх өдөр",
-    time: "11:00 – 12:30",
-    duration: "90 минут",
-    module: "М3",
-    title: "Трейдингийн сэтгэл зүй",
-    teacher: "altangerel",
-  },
-  {
     day: "Мягмар",
     ordinal: "2 дахь өдөр",
     time: "18:00 – 19:30",
@@ -129,6 +120,15 @@ export const CLASS_SCHEDULE: {
     module: "М2",
     title: "Дунд ба гүнзгийрүүлсэн шат",
     teacher: "temuujin",
+  },
+  {
+    day: "Баасан",
+    ordinal: "5 дахь өдөр",
+    time: "11:00 – 12:30",
+    duration: "90 минут",
+    module: "М3",
+    title: "Трейдингийн сэтгэл зүй",
+    teacher: "altangerel",
   },
   {
     day: "Баасан",
